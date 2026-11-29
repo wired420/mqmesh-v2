@@ -123,6 +123,37 @@ class MeshLibraryTest extends TestCase
         $this->assertSame(strtoupper($upload->md5), $feed['poknowledge']['hash']);
     }
 
+    public function test_admin_moves_a_zone_to_another_expansion_which_rewrites_the_feeds(): void
+    {
+        $zone = $this->zoneWithSiteMesh();
+        $zone->update(['expansion_id' => Expansion::where('code', 'other')->value('id')]);
+        $path = $zone->siteMesh->path;
+
+        $moderator = User::factory()->create();
+        $moderator->forceFill(['role' => 'moderator'])->save();
+        $admin = User::factory()->create();
+        $admin->forceFill(['role' => 'admin'])->save();
+
+        Volt::actingAs($moderator)->test('zones.show', ['zone' => $zone])->assertDontSee('Move to expansion');
+        Volt::actingAs($admin)->test('zones.show', ['zone' => $zone])->assertSee('Move to expansion');
+        Volt::actingAs($moderator)->test('zones.show', ['zone' => $zone])->call('openMove')->assertForbidden();
+        Volt::actingAs($moderator)->test('zones.show', ['zone' => $zone])->set('moveTo', 'pop')->call('moveExpansion')->assertForbidden();
+        $this->assertSame('other', $zone->fresh()->expansion->code);
+
+        Volt::actingAs($admin)->test('zones.show', ['zone' => $zone])
+            ->set('moveTo', 'nope')->call('moveExpansion')->assertHasErrors('moveTo')
+            ->call('openMove')->assertSet('moveTo', 'other')
+            ->set('moveTo', 'pop')->call('moveExpansion')->assertHasNoErrors();
+
+        $zone->refresh();
+        $this->assertSame('pop', $zone->expansion->code);
+        $this->assertSame($path, $zone->siteMesh->path);
+        Storage::disk('meshes')->assertExists($path);
+
+        $feed = json_decode(file_get_contents($this->feeds.'/zones.json'), true);
+        $this->assertSame('pop', $feed['zone']['poknowledge']['expansion']);
+    }
+
     public function test_legacy_feeds_match_the_old_format(): void
     {
         $zone = $this->zoneWithSiteMesh();
