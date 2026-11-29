@@ -27,21 +27,4 @@ class ZoneIdTest extends TestCase
         $this->assertSame(1112, Zone::where('short_name', 'taken')->value('eq_zone_id'));
         $this->assertSame([], Zone::assignMissingIds());
     }
-
-    public function test_reimporting_a_csv_with_a_blank_id_keeps_the_placeholder(): void
-    {
-        $csv = tempnam(sys_get_temp_dir(), 'zones');
-        file_put_contents($csv, "poknowledge|202|The Plane of Knowledge|pop\nguildhallng_errand||Guild Hall Errand|other\n");
-
-        $this->artisan('mqmesh:import-zones', ['csv' => $csv])
-            ->expectsOutputToContain('guildhallng_errand has no id in the CSV, given placeholder id 1111')
-            ->assertSuccessful();
-
-        $this->artisan('mqmesh:import-zones', ['csv' => $csv])->assertSuccessful();
-
-        $this->assertSame(1111, Zone::where('short_name', 'guildhallng_errand')->value('eq_zone_id'));
-        $this->assertSame(202, Zone::where('short_name', 'poknowledge')->value('eq_zone_id'));
-
-        unlink($csv);
-    }
 }

@@ -69,13 +69,21 @@ class SiteFileImporter
     }
 
     /**
-     * Find a zone by short name, adding it under Other when it is new.
+     * Find a zone by short name, adding it under Other when it is new. An admin
+     * files a new zone under its expansion from the zone's menu on the website.
      */
     private function zoneFor(string $shortName): Zone
     {
-        return Zone::firstOrCreate(
+        $zone = Zone::firstOrCreate(
             ['short_name' => $shortName],
             ['name' => $shortName, 'expansion_id' => Expansion::where('code', 'other')->value('id')],
         );
+
+        if ($zone->wasRecentlyCreated && ! $zone->eq_zone_id) {
+            Zone::assignMissingIds();
+            $zone->refresh();
+        }
+
+        return $zone;
     }
 }
