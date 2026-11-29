@@ -5,6 +5,7 @@ use App\Models\FileVersion;
 use App\Models\Report;
 use App\Models\Zone;
 use App\Services\FileLibrary;
+use App\Services\LegacyFeeds;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
@@ -20,6 +21,8 @@ new class extends Component {
     public string $reportReason = '';
 
     public string $moveTo = '';
+
+    public string $newName = '';
 
     public function mount(Zone $zone): void
     {
@@ -123,6 +126,36 @@ new class extends Component {
         Flux::toast(variant: 'success', text: "{$this->zone->name} is now under {$expansion->name}.");
     }
 
+    public function openRename(): void
+    {
+        Gate::authorize('admin');
+
+        $this->newName = $this->zone->name;
+        $this->resetErrorBag('newName');
+        $this->modal('rename-zone')->show();
+    }
+
+    /**
+     * Change the zone's displayed name. The short name is the zone's file name
+     * in EverQuest (poknowledge for poknowledge.zone), so it never changes.
+     */
+    public function rename(LegacyFeeds $feeds): void
+    {
+        Gate::authorize('admin');
+
+        $this->newName = trim($this->newName);
+        $this->validate(['newName' => ['required', 'string', 'max:255']], [], ['newName' => 'name']);
+
+        if ($this->newName !== $this->zone->name) {
+            $this->zone->update(['name' => $this->newName]);
+            // The old updaters' feeds carry the name too.
+            $feeds->write();
+        }
+
+        $this->modal('rename-zone')->close();
+        Flux::toast(variant: 'success', text: "Renamed to {$this->zone->name}.");
+    }
+
     public function hide(int $fileId): void
     {
         Gate::authorize('moderate');
@@ -164,9 +197,20 @@ new class extends Component {
             </div>
         </div>
 
-        <flux:button variant="primary" icon="arrow-up-tray" :href="route('uploads.create', ['zone' => $zone->short_name])" wire:navigate>
-            Upload a version
-        </flux:button>
+        <div class="flex items-center gap-1.5">
+            <flux:button variant="primary" icon="arrow-up-tray" :href="route('uploads.create', ['zone' => $zone->short_name])" wire:navigate>
+                Upload a version
+            </flux:button>
+            @can('admin')
+                <flux:dropdown align="end">
+                    <flux:button variant="ghost" icon="ellipsis-vertical" aria-label="Zone actions" />
+                    <flux:menu>
+                        <flux:menu.item icon="pencil-square" wire:click="openRename">Rename zone…</flux:menu.item>
+                        <flux:menu.item icon="arrows-right-left" wire:click="openMove">Move to expansion…</flux:menu.item>
+                    </flux:menu>
+                </flux:dropdown>
+            @endcan
+        </div>
     </div>
 
     @foreach (config('mqmesh.types') as $type => $meta)
@@ -227,6 +271,21 @@ new class extends Component {
     @endforeach
 
     @can('admin')
+        <flux:modal name="rename-zone" class="md:w-[28rem]">
+            <form wire:submit="rename" class="space-y-5">
+                <div>
+                    <flux:heading size="lg">Rename zone</flux:heading>
+                    <flux:subheading>Changes the name shown on the site and in the updaters' feeds. The short name stays {{ $zone->short_name }}, the zone's file name in EverQuest.</flux:subheading>
+                </div>
+                <flux:input wire:model="newName" label="Display name" />
+                <flux:input :value="$zone->short_name" label="Short name" disabled />
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close><flux:button variant="ghost">Cancel</flux:button></flux:modal.close>
+                    <flux:button type="submit" variant="primary">Save</flux:button>
+                </div>
+            </form>
+        </flux:modal>
+
         <flux:modal name="move-expansion" class="md:w-[28rem]">
             <form wire:submit="moveExpansion" class="space-y-5">
                 <div>

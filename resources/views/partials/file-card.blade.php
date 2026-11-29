@@ -84,6 +84,7 @@
                         @endif
                         @if ($user->isAdmin())
                             <flux:menu.separator />
+                            <flux:menu.item icon="pencil-square" wire:click="openRename">Rename zone…</flux:menu.item>
                             <flux:menu.item icon="arrows-right-left" wire:click="openMove">Move to expansion…</flux:menu.item>
                         @endif
                     </flux:menu>
