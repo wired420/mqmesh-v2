@@ -154,6 +154,31 @@ class MeshLibraryTest extends TestCase
         $this->assertSame('pop', $feed['zone']['poknowledge']['expansion']);
     }
 
+    public function test_admin_renames_a_zone_but_not_its_short_name(): void
+    {
+        $zone = $this->zoneWithSiteMesh();
+        $moderator = User::factory()->create();
+        $moderator->forceFill(['role' => 'moderator'])->save();
+        $admin = User::factory()->create();
+        $admin->forceFill(['role' => 'admin'])->save();
+
+        Volt::actingAs($moderator)->test('zones.show', ['zone' => $zone])->assertDontSee('Rename zone');
+        Volt::actingAs($moderator)->test('zones.show', ['zone' => $zone])->set('newName', 'Nope')->call('rename')->assertForbidden();
+
+        Volt::actingAs($admin)->test('zones.show', ['zone' => $zone])
+            ->assertSee('Rename zone')
+            ->call('openRename')->assertSet('newName', 'Plane of Knowledge')
+            ->set('newName', '   ')->call('rename')->assertHasErrors('newName')
+            ->set('newName', '  The Plane of Knowledge ')->call('rename')->assertHasNoErrors();
+
+        $zone->refresh();
+        $this->assertSame('The Plane of Knowledge', $zone->name);
+        $this->assertSame('poknowledge', $zone->short_name);
+
+        $feed = json_decode(file_get_contents($this->feeds.'/zones.json'), true);
+        $this->assertSame('The Plane of Knowledge', $feed['zone']['poknowledge']['name']);
+    }
+
     public function test_trusted_uploaders_pick_the_expansion_and_others_do_not(): void
     {
         $zone = $this->zoneWithSiteMesh();
