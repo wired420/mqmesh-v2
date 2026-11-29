@@ -1,9 +1,11 @@
 <?php
 
+use App\Models\Expansion;
 use App\Models\FileVersion;
 use App\Models\Report;
 use App\Models\Zone;
 use App\Services\FileLibrary;
+use App\Services\LegacyFeeds;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
@@ -17,6 +19,8 @@ new class extends Component {
     public ?int $reportingId = null;
 
     public string $reportReason = '';
+
+    public string $moveTo = '';
 
     public function mount(Zone $zone): void
     {
@@ -83,6 +87,47 @@ new class extends Component {
 
         unset($this->files);
         Flux::toast(variant: 'success', text: "Version {$file->version} is now the Site file.");
+    }
+
+    /**
+     * Every expansion in release order, for the move menu.
+     */
+    #[Computed]
+    public function expansions()
+    {
+        return Expansion::orderBy('sort_order')->get();
+    }
+
+    public function openMove(): void
+    {
+        Gate::authorize('admin');
+
+        $this->moveTo = $this->zone->expansion->code;
+        $this->resetErrorBag('moveTo');
+        $this->modal('move-expansion')->show();
+    }
+
+    /**
+     * Move the zone, and with it every mesh and doors file, to another expansion.
+     * Stored files are named by their hash, so only the zone row changes; the
+     * old updaters' feeds carry the expansion, so they are rebuilt straight away.
+     */
+    public function moveExpansion(LegacyFeeds $feeds): void
+    {
+        Gate::authorize('admin');
+
+        $this->validate(['moveTo' => ['required', 'string', 'exists:expansions,code']], [], ['moveTo' => 'expansion']);
+
+        $expansion = Expansion::where('code', $this->moveTo)->firstOrFail();
+
+        if ($expansion->id !== $this->zone->expansion_id) {
+            $this->zone->update(['expansion_id' => $expansion->id]);
+            $feeds->write();
+        }
+
+        $this->zone->load('expansion');
+        $this->modal('move-expansion')->close();
+        Flux::toast(variant: 'success', text: "{$this->zone->name} is now under {$expansion->name}.");
     }
 
     public function hide(int $fileId): void
@@ -187,6 +232,26 @@ new class extends Component {
             @endif
         </section>
     @endforeach
+
+    @can('admin')
+        <flux:modal name="move-expansion" class="md:w-[28rem]">
+            <form wire:submit="moveExpansion" class="space-y-5">
+                <div>
+                    <flux:heading size="lg">Move to another expansion</flux:heading>
+                    <flux:subheading>Moves {{ $zone->name }} and all of its mesh and doors files. The updaters' feeds are rebuilt right away.</flux:subheading>
+                </div>
+                <flux:select wire:model="moveTo" label="Expansion">
+                    @foreach ($this->expansions as $expansion)
+                        <flux:select.option value="{{ $expansion->code }}">{{ $expansion->name }}{{ $expansion->year ? ' ('.$expansion->year.')' : '' }}</flux:select.option>
+                    @endforeach
+                </flux:select>
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close><flux:button variant="ghost">Cancel</flux:button></flux:modal.close>
+                    <flux:button type="submit" variant="primary">Move</flux:button>
+                </div>
+            </form>
+        </flux:modal>
+    @endcan
 
     <flux:modal name="report" class="md:w-[28rem]">
         <form wire:submit="submitReport" class="space-y-5">

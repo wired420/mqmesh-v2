@@ -82,6 +82,10 @@
                         @if (! $file->is_official && $user->canModerate() && $file->status === 'approved')
                             <flux:menu.item icon="eye-slash" variant="danger" wire:click="hide({{ $file->id }})" wire:confirm="Hide version {{ $file->version }} from everyone?">Hide</flux:menu.item>
                         @endif
+                        @if ($user->isAdmin())
+                            <flux:menu.separator />
+                            <flux:menu.item icon="arrows-right-left" wire:click="openMove">Move to expansion…</flux:menu.item>
+                        @endif
                     </flux:menu>
                 </flux:dropdown>
             @endauth
