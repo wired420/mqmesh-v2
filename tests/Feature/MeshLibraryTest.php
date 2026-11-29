@@ -154,6 +154,81 @@ class MeshLibraryTest extends TestCase
         $this->assertSame('pop', $feed['zone']['poknowledge']['expansion']);
     }
 
+    public function test_trusted_uploaders_pick_the_expansion_and_others_do_not(): void
+    {
+        $zone = $this->zoneWithSiteMesh();
+        $zone->update(['expansion_id' => Expansion::where('code', 'other')->value('id')]);
+
+        $user = User::factory()->create();
+        Volt::actingAs($user)->test('uploads.create', ['zone' => 'poknowledge'])
+            ->assertDontSee('Change it if the zone is listed in the wrong one')
+            ->set('expansion', 'pop')
+            ->set('file', UploadedFile::fake()->createWithContent('poknowledge.navmesh', file_get_contents($this->meshFile('untrusted'))))
+            ->call('save')
+            ->assertHasNoErrors();
+        $this->assertSame('other', $zone->fresh()->expansion->code);
+
+        $trusted = User::factory()->create();
+        $trusted->forceFill(['is_trusted' => true])->save();
+        Volt::actingAs($trusted)->test('uploads.create')
+            ->set('zoneName', 'poknowledge')
+            ->assertSet('expansion', 'other')
+            ->assertSee('Change it if the zone is listed in the wrong one')
+            ->set('expansion', 'nope')
+            ->set('file', UploadedFile::fake()->createWithContent('poknowledge.navmesh', file_get_contents($this->meshFile('trusted'))))
+            ->call('save')
+            ->assertHasErrors('expansion')
+            ->set('expansion', 'pop')
+            ->call('save')
+            ->assertHasNoErrors();
+
+        $this->assertSame('pop', $zone->fresh()->expansion->code);
+        $feed = json_decode(file_get_contents($this->feeds.'/zones.json'), true);
+        $this->assertSame('pop', $feed['zone']['poknowledge']['expansion']);
+    }
+
+    public function test_admins_pick_the_expansion_when_approving(): void
+    {
+        $zone = $this->zoneWithSiteMesh();
+        $zone->update(['expansion_id' => Expansion::where('code', 'other')->value('id')]);
+        $library = app(FileLibrary::class);
+        $first = $library->store($zone, 'mesh', $this->meshFile('one'), ['source' => 'upload', 'user' => User::factory()->create()]);
+        $second = $library->store($zone, 'mesh', $this->meshFile('two'), ['source' => 'upload', 'user' => User::factory()->create()]);
+
+        $moderator = User::factory()->create();
+        $moderator->forceFill(['role' => 'moderator'])->save();
+        $admin = User::factory()->create();
+        $admin->forceFill(['role' => 'admin'])->save();
+
+        // A moderator's approval leaves the expansion alone, even if one is sent.
+        Volt::actingAs($moderator)->test('moderation')->assertDontSee('Expansion for')
+            ->set("expansionFor.{$first->id}", 'kunark')->call('approve', $first->id);
+        $this->assertSame('approved', $first->fresh()->status);
+        $this->assertSame('other', $zone->fresh()->expansion->code);
+
+        Volt::actingAs($admin)->test('moderation')
+            ->assertSee('Expansion for')
+            ->assertSet("expansionFor.{$second->id}", 'other')
+            ->set("expansionFor.{$second->id}", 'pop')
+            ->call('approve', $second->id);
+
+        $this->assertSame('approved', $second->fresh()->status);
+        $this->assertSame('pop', $zone->fresh()->expansion->code);
+    }
+
+    public function test_depot_zones_new_to_the_site_go_under_other_with_a_placeholder_id(): void
+    {
+        $dir = sys_get_temp_dir().'/depot-'.uniqid();
+        mkdir($dir);
+        copy($this->meshFile('fresh'), "{$dir}/brandnew.navmesh");
+
+        app(\App\Services\SiteFileImporter::class)->importDirectory($dir, 'mesh', FileVersion::SOURCE_DEPOT);
+
+        $zone = Zone::where('short_name', 'brandnew')->sole();
+        $this->assertSame('other', $zone->expansion->code);
+        $this->assertSame(Zone::FIRST_PLACEHOLDER_ID, $zone->eq_zone_id);
+    }
+
     public function test_legacy_feeds_match_the_old_format(): void
     {
         $zone = $this->zoneWithSiteMesh();

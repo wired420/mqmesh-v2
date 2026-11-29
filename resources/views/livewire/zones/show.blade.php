@@ -5,7 +5,6 @@ use App\Models\FileVersion;
 use App\Models\Report;
 use App\Models\Zone;
 use App\Services\FileLibrary;
-use App\Services\LegacyFeeds;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
@@ -109,10 +108,8 @@ new class extends Component {
 
     /**
      * Move the zone, and with it every mesh and doors file, to another expansion.
-     * Stored files are named by their hash, so only the zone row changes; the
-     * old updaters' feeds carry the expansion, so they are rebuilt straight away.
      */
-    public function moveExpansion(LegacyFeeds $feeds): void
+    public function moveExpansion(FileLibrary $library): void
     {
         Gate::authorize('admin');
 
@@ -120,12 +117,8 @@ new class extends Component {
 
         $expansion = Expansion::where('code', $this->moveTo)->firstOrFail();
 
-        if ($expansion->id !== $this->zone->expansion_id) {
-            $this->zone->update(['expansion_id' => $expansion->id]);
-            $feeds->write();
-        }
+        $library->moveZone($this->zone, $expansion);
 
-        $this->zone->load('expansion');
         $this->modal('move-expansion')->close();
         Flux::toast(variant: 'success', text: "{$this->zone->name} is now under {$expansion->name}.");
     }

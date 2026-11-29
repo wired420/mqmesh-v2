@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Expansion;
 use App\Models\FileVersion;
 use App\Models\User;
 use App\Models\Zone;
@@ -167,6 +168,26 @@ class FileLibrary
         if ($by) {
             app(LegacyFeeds::class)->write();
         }
+    }
+
+    /**
+     * Move a zone, and with it every mesh and doors version, to another expansion.
+     * Stored files are named by their hash, so only the zone row changes; the
+     * old updaters' feeds carry the expansion, so they are rebuilt straight away.
+     *
+     * @return bool Whether the zone changed expansion
+     */
+    public function moveZone(Zone $zone, Expansion $expansion): bool
+    {
+        if ($zone->expansion_id === $expansion->id) {
+            return false;
+        }
+
+        $zone->update(['expansion_id' => $expansion->id]);
+        $zone->setRelation('expansion', $expansion);
+        app(LegacyFeeds::class)->write();
+
+        return true;
     }
 
     /**

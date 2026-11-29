@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Expansion;
 use App\Models\FileVersion;
 use App\Models\Report;
 use App\Services\FileLibrary;
@@ -20,6 +21,13 @@ new #[Title('Moderation')] class extends Component {
     public string $rejectReason = '';
 
     /**
+     * The expansion an admin picked for each pending upload's zone, by file id.
+     *
+     * @var array<int, string>
+     */
+    public array $expansionFor = [];
+
+    /**
      * Runs on every request, including each button press.
      */
     public function boot(): void
@@ -33,7 +41,19 @@ new #[Title('Moderation')] class extends Component {
         return FileVersion::where('status', FileVersion::STATUS_PENDING)
             ->with(['zone.expansion', 'zone.siteMesh', 'zone.siteDoors', 'user'])
             ->oldest()
-            ->get();
+            ->get()
+            ->each(function (FileVersion $file) {
+                $this->expansionFor[$file->id] ??= $file->zone->expansion->code;
+            });
+    }
+
+    /**
+     * Every expansion in release order, for admins approving uploads.
+     */
+    #[Computed]
+    public function expansions()
+    {
+        return Expansion::orderBy('sort_order')->get();
     }
 
     #[Computed]
@@ -46,15 +66,34 @@ new #[Title('Moderation')] class extends Component {
     {
         $file = FileVersion::where('status', FileVersion::STATUS_PENDING)->findOrFail($id);
 
+        // Admins pick the zone's expansion as they approve.
+        $code = $this->expansionFor[$id] ?? null;
+        $expansion = $code ? Expansion::where('code', $code)->first() : null;
+
+        if ($code && Auth::user()->isAdmin() && ! $expansion) {
+            $this->addError("expansionFor.{$id}", 'Pick an expansion.');
+
+            return;
+        }
+
+        if ($makeSite) {
+            Gate::authorize('admin');
+        }
+
         $file->forceFill([
             'status' => FileVersion::STATUS_APPROVED,
             'reviewed_by' => Auth::id(),
             'reviewed_at' => now(),
         ])->save();
 
+        $library = app(FileLibrary::class);
+
+        if ($expansion && Auth::user()->isAdmin()) {
+            $library->moveZone($file->zone, $expansion);
+        }
+
         if ($makeSite) {
-            Gate::authorize('admin');
-            app(FileLibrary::class)->makeSiteFile($file, Auth::user());
+            $library->makeSiteFile($file, Auth::user());
         }
 
         unset($this->pending);
@@ -152,6 +191,13 @@ new #[Title('Moderation')] class extends Component {
                             <flux:button size="sm" variant="ghost" icon="arrow-down-tray" :href="route('files.download', $file)">Download</flux:button>
                             @if ($file->generatorUrl())
                                 <flux:button size="sm" variant="ghost" icon="cube" :href="$file->generatorUrl()" target="_blank">View Mesh</flux:button>
+                            @endif
+                            @if (auth()->user()->isAdmin())
+                                <flux:select size="sm" wire:model="expansionFor.{{ $file->id }}" aria-label="Expansion for {{ $file->zone->name }}" class="w-56">
+                                    @foreach ($this->expansions as $expansion)
+                                        <flux:select.option value="{{ $expansion->code }}">{{ $expansion->name }}</flux:select.option>
+                                    @endforeach
+                                </flux:select>
                             @endif
                             <flux:button size="sm" variant="danger" wire:click="startReject({{ $file->id }})">Reject</flux:button>
                             @if (auth()->user()->isAdmin())

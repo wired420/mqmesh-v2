@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Expansion;
 use App\Models\FileVersion;
 use App\Models\Zone;
 use App\Services\FileLibrary;
@@ -28,6 +29,11 @@ new #[Title('Upload')] class extends Component {
     public string $notes = '';
 
     /**
+     * The expansion a trusted uploader files the zone under.
+     */
+    public string $expansion = '';
+
+    /**
      * Runs on every request, including the upload itself.
      */
     public function boot(): void
@@ -44,6 +50,17 @@ new #[Title('Upload')] class extends Component {
         if ($this->zoneName && ! Zone::where('short_name', $this->zoneName)->exists()) {
             $this->zoneName = '';
         }
+
+        $this->expansion = $this->zone?->expansion->code ?? '';
+    }
+
+    /**
+     * Every expansion in release order, for trusted uploaders.
+     */
+    #[Computed]
+    public function expansions()
+    {
+        return Expansion::orderBy('sort_order')->get();
     }
 
     #[Computed]
@@ -64,7 +81,16 @@ new #[Title('Upload')] class extends Component {
     {
         $this->zoneName = $shortName;
         $this->zoneSearch = '';
+        $this->updatedZoneName();
+    }
+
+    /**
+     * Start the expansion picker on the zone's current expansion.
+     */
+    public function updatedZoneName(): void
+    {
         unset($this->zone);
+        $this->expansion = $this->zone?->expansion->code ?? '';
     }
 
     /**
@@ -99,6 +125,7 @@ new #[Title('Upload')] class extends Component {
             'type' => ['required', 'in:mesh,doors'],
             'file' => ['required', 'file', 'max:'.config('mqmesh.max_upload_kb')],
             'notes' => ['nullable', 'string', 'max:2000'],
+            'expansion' => $user->skipsReview() ? ['required', 'exists:expansions,code'] : ['nullable'],
         ], ['zoneName.required' => 'Pick the zone this file is for.'], ['zoneName' => 'zone']);
 
         if (RateLimiter::tooManyAttempts('upload:'.$user->id, 60)) {
@@ -134,6 +161,12 @@ new #[Title('Upload')] class extends Component {
             'notes' => trim($this->notes) ?: null,
             'original_name' => $this->file->getClientOriginalName(),
         ]);
+
+        // Trusted uploaders pick the zone's expansion themselves; everyone
+        // else's choice is left to the admin who approves the upload.
+        if ($user->skipsReview()) {
+            $library->moveZone($zone, Expansion::where('code', $this->expansion)->firstOrFail());
+        }
 
         $this->file->delete();
 
@@ -240,6 +273,15 @@ new #[Title('Upload')] class extends Component {
             @endif
             <flux:error name="zoneName" />
         </flux:field>
+
+        @if (auth()->user()->skipsReview() && $this->zone)
+            <flux:select wire:model="expansion" label="Expansion" description="Files {{ $this->zone->name }} under this expansion. Change it if the zone is listed in the wrong one.">
+                @foreach ($this->expansions as $option)
+                    <flux:select.option value="{{ $option->code }}">{{ $option->name }}{{ $option->year ? ' ('.$option->year.')' : '' }}</flux:select.option>
+                @endforeach
+            </flux:select>
+            <flux:error name="expansion" />
+        @endif
 
         <flux:radio.group wire:model.live="type" label="File type" variant="segmented">
             <flux:radio value="mesh" label="Mesh (.navmesh)" />

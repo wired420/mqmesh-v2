@@ -79,7 +79,7 @@ return [
     | Expansions
     |--------------------------------------------------------------------------
     |
-    | In release order. The code matches the expansion column of zoneinfo.csv.
+    | In release order. Admins and trusted uploaders file zones under these.
     |
     */
 
@@ -119,19 +119,6 @@ return [
         ['code' => 'sor', 'name' => 'Shattering of Ro', 'year' => 2025],
         ['code' => 'fof', 'name' => 'Favors of Fortune', 'year' => 2026],
         ['code' => 'other', 'name' => 'Other', 'year' => null],
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Expansion code fixes
-    |--------------------------------------------------------------------------
-    |
-    | Typos found in zoneinfo.csv, mapped to the right code on import.
-    |
-    */
-
-    'expansion_aliases' => [
-        'othher' => 'other',
     ],
 
 ];

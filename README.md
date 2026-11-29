@@ -20,7 +20,6 @@ Laravel 12, Livewire (Volt) with Flux UI, Tailwind 4, MariaDB. Runs under Apache
 
 | Command | What it does |
 | --- | --- |
-| `php artisan mqmesh:import-zones <path to zoneinfo.csv>` | Create or update expansions and zones |
 | `php artisan mqmesh:sync-depot` | Pull the depot and import changed meshes (runs at 04:00 and 16:00 UTC) |
 | `php artisan mqmesh:import-files <dir> --type=doors` | Import a folder of files as Site files (read only on the folder) |
 | `php artisan mqmesh:write-feeds` | Rebuild the three old-format JSON feeds |
