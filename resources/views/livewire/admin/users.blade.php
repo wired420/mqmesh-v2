@@ -2,6 +2,7 @@
 
 use App\Models\User;
 use Flux\Flux;
+use Illuminate\Auth\Events\Verified;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Computed;
@@ -67,6 +68,26 @@ new #[Title('Users')] class extends Component {
         Flux::toast(text: $user->is_trusted ? "{$user->name}'s uploads now skip review." : "{$user->name}'s uploads need review again.");
     }
 
+    /**
+     * Confirm an account by hand, for people whose verification email never arrives.
+     */
+    public function verifyEmail(int $id): void
+    {
+        $user = User::findOrFail($id);
+
+        if ($user->hasVerifiedEmail()) {
+            Flux::toast(text: "{$user->name} is already verified.");
+
+            return;
+        }
+
+        $user->markEmailAsVerified();
+        event(new Verified($user));
+
+        unset($this->users);
+        Flux::toast(text: "{$user->name}'s email is now verified.");
+    }
+
     public function deleteUser(int $id): void
     {
         $user = User::findOrFail($id);
@@ -117,9 +138,18 @@ new #[Title('Users')] class extends Component {
                         <td class="px-4 py-3">
                             <div class="font-medium text-zinc-900 dark:text-white">{{ $user->name }}</div>
                             <div class="text-xs text-zinc-500">{{ $user->email }}</div>
-                            @unless ($user->hasVerifiedEmail())
-                                <flux:badge size="sm" color="amber" class="mt-1">Unverified</flux:badge>
-                            @endunless
+                            @if ($user->hasVerifiedEmail())
+                                <flux:badge size="sm" color="green" class="mt-1">Verified</flux:badge>
+                            @else
+                                <div class="mt-1 flex items-center gap-2">
+                                    <flux:badge size="sm" color="amber">Unverified</flux:badge>
+                                    <flux:button size="xs" icon="check-badge"
+                                        wire:click="verifyEmail({{ $user->id }})"
+                                        wire:confirm="Mark {{ $user->email }} as verified without the email link?">
+                                        Verify
+                                    </flux:button>
+                                </div>
+                            @endif
                         </td>
                         <td class="px-4 py-3 text-zinc-500">{{ $user->created_at->format('M j, Y') }}</td>
                         <td class="px-4 py-3 tabular-nums">{{ $user->uploads_count }}</td>
