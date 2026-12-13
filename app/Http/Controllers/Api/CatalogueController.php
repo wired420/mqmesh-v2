@@ -43,18 +43,18 @@ class CatalogueController extends Controller
                 $tag .= '|community|'.$this->idSet($this->communityQuery(FileVersion::query()));
             }
 
-            $etag = '\"'.md5($tag).'\"';
+            $etag = '"' . md5($tag) . '"';
 
             if (trim((string) $request->header('If-None-Match')) === $etag) {
-                return response()->json(null, 304)->setEtag(trim($etag, '\"'));
+                return response()->json(null, 304)->setEtag(trim($etag, '"'));
             }
 
             $zones = Zone::query()
-                ->with(['expansion', 'siteMesh', 'siteDoors'])\
-                ->when($withCommunity, fn ($query) => $query->with(['communityVersions' => fn ($query) => $query->with('user')->latest()->latest('id')]))\
-                ->whereHas('siteMesh')\
-                ->when($request->query('since'), fn ($query, $since) => $query->where('updated_at', '>=', Carbon::parse($since)))\
-                ->orderBy('short_name')\
+                ->with(['expansion', 'siteMesh', 'siteDoors'])
+                ->when($withCommunity, fn ($query) => $query->with(['communityVersions' => fn ($query) => $query->with('user')->latest()->latest('id')]))
+                ->whereHas('siteMesh')
+                ->when($request->query('since'), fn ($query, $since) => $query->where('updated_at', '>=', Carbon::parse($since)))
+                ->orderBy('short_name')
                 ->get();
 
             return response()->json([
@@ -63,7 +63,7 @@ class CatalogueController extends Controller
                 'zones' => $zones->map(fn (Zone $zone) => $withCommunity
                     ? [...$this->zoneSummary($zone), 'community' => $this->communitySummaries($zone->communityVersions)]
                     : $this->zoneSummary($zone)),
-            ])->setEtag(trim($etag, '\"'));
+            ])->setEtag(trim($etag, '"'));
         });
     }
 
