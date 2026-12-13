@@ -33,22 +33,22 @@ class CatalogueController extends Controller
             'include' => $request->query('include')
         ]));
 
-        return Cache::remember($cacheKey, 60, function () use ($request, $withCommunity) {
-            // The ETag follows which files are listed (by id) and when zones last
-            // changed, never download counts, so it only moves when the content does.
-            $tag = $this->idSet(FileVersion::where('is_official', true))
-                .'|'.Zone::max('updated_at').'|'.$request->query('since');
+        // Calculate the tag for ETag - this is independent of the cache
+        $tag = $this->idSet(FileVersion::where('is_official', true))
+            .'|'.Zone::max('updated_at').'|'.$request->query('since');
 
-            if ($withCommunity) {
-                $tag .= '|community|'.$this->idSet($this->communityQuery(FileVersion::query()));
-            }
+        if ($withCommunity) {
+            $tag .= '|community|'.$this->idSet($this->communityQuery(FileVersion::query()));
+        }
 
-            $etag = '"' . md5($tag) . '"';
+        $etag = '"' . md5($tag) . '"';
 
-            if (trim((string) $request->header('If-None-Match')) === $etag) {
-                return response()->json(null, 304)->setEtag(trim($etag, '"'));
-            }
+        if (trim((string) $request->header('If-None-Match')) === $etag) {
+            return response()->json(null, 304)->setEtag(trim($etag, '"'));
+        }
 
+        // Fetch data from cache or DB
+        $data = Cache::remember($cacheKey, 60, function () use ($request, $withCommunity) {
             $zones = Zone::query()
                 ->with(['expansion', 'siteMesh', 'siteDoors'])
                 ->when($withCommunity, fn ($query) => $query->with(['communityVersions' => fn ($query) => $query->with('user')->latest()->latest('id')]))
@@ -57,14 +57,16 @@ class CatalogueController extends Controller
                 ->orderBy('short_name')
                 ->get();
 
-            return response()->json([
+            return [
                 'generated_at' => now()->toIso8601String(),
                 'count' => $zones->count(),
                 'zones' => $zones->map(fn (Zone $zone) => $withCommunity
                     ? [...$this->zoneSummary($zone), 'community' => $this->communitySummaries($zone->communityVersions)]
                     : $this->zoneSummary($zone)),
-            ])->setEtag(trim($etag, '"'));
+            ];
         });
+
+        return response()->json($data)->setEtag(trim($etag, '"'));
     }
 
     /**
@@ -72,8 +74,7 @@ class CatalogueController extends Controller
      */
     private function idSet($query): string
     {
-        $row = $query->toBase()->selectRaw('count(*) as n, coalesce(sum(id),
-0) as s, coalesce(max(id), 0) as m')->first();
+        $row = $query->toBase()->selectRaw('count(*) as n, coalesce(sum(id),0) as s, coalesce(max(id), 0) as m')->first();
 
         return "{$row->n}:{$row->s}:{$row->m}";
     }
