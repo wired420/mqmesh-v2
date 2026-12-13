@@ -10,6 +10,7 @@ use App\Notifications\UploadAwaitingReview;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 
 /**
@@ -37,7 +38,10 @@ class FileLibrary
         }
 
         if ($type === 'mesh') {
-            $handle = fopen($path, 'rb');
+            $handle = @fopen($path, 'rb');
+            if (!$handle) {
+                return 'Could not open file for reading.';
+            }
             $magic = fread($handle, 4);
             fclose($handle);
 
@@ -47,7 +51,11 @@ class FileLibrary
         }
 
         if ($type === 'doors') {
-            $doors = json_decode(file_get_contents($path), true);
+            $content = @file_get_contents($path);
+            if ($content === false) {
+                return 'Could not read doors file content.';
+            }
+            $doors = json_decode($content, true);
 
             return is_array($doors) && array_is_list($doors)
                 ? null
@@ -72,54 +80,68 @@ class FileLibrary
             throw new InvalidArgumentException($problem);
         }
 
-        $sha256 = hash_file('sha256', $path);
-        $extension = config("mqmesh.types.{$type}.extension");
-        $storedPath = sprintf('%s/%s/%s.%s', substr($sha256, 0, 2), substr($sha256, 2, 2), $sha256, $extension);
+        try {
+            $sha256 = hash_file('sha256', $path);
+            $extension = config("mqmesh.types.{$type}.extension");
+            $storedPath = sprintf('%s/%s/%s.%s', substr($sha256, 0, 2), substr($sha256, 2, 2), $sha256, $extension);
 
-        $disk = Storage::disk('meshes');
+            $disk = Storage::disk('meshes');
 
-        if (! $disk->exists($storedPath)) {
-            $stream = fopen($path, 'rb');
-            $disk->writeStream($storedPath, $stream);
-            fclose($stream);
-        }
-
-        $file = DB::transaction(function () use ($zone, $type, $path, $attributes, $sha256, $storedPath) {
-            $version = FileVersion::where('zone_id', $zone->id)->where('type', $type)->lockForUpdate()->max('version') ?? 0;
-
-            $file = FileVersion::create([
-                'zone_id' => $zone->id,
-                'type' => $type,
-                'version' => $version + 1,
-                'user_id' => $attributes['user']?->id ?? null,
-                'source' => $attributes['source'],
-                'status' => $attributes['status'] ?? FileVersion::STATUS_PENDING,
-                'is_official' => false,
-                'path' => $storedPath,
-                'original_name' => $attributes['original_name'] ?? null,
-                'size' => filesize($path),
-                'md5' => md5_file($path),
-                'sha256' => $sha256,
-                'notes' => $attributes['notes'] ?? null,
-                'depot_commit' => $attributes['depot_commit'] ?? null,
-            ]);
-
-            if ($createdAt = $attributes['created_at'] ?? null) {
-                $file->forceFill(['created_at' => $createdAt])->save();
+            if (!$disk->exists($storedPath)) {
+                $stream = fopen($path, 'rb');
+                if (!$stream) {
+                    throw new \RuntimeException("Could not open file stream for $path");
+                }
+                $disk->writeStream($storedPath, $stream);
+                fclose($stream);
             }
 
-            if ($attributes['official'] ?? false) {
-                $this->makeSiteFile($file);
+            $file = DB::transaction(function () use ($zone, $type, $path, $attributes, $sha256, $storedPath) {
+                $version = FileVersion::where('zone_id', $zone->id)->where('type', $type)->lockForUpdate()->max('version') ?? 0;
+
+                $file = FileVersion::create([
+                    'zone_id' => $zone->id,
+                    'type' => $type,
+                    'version' => $version + 1,
+                    'user_id' => $attributes['user']?->id ?? null,
+                    'source' => $attributes['source'],
+                    'status' => $attributes['status'] ?? FileVersion::STATUS_PENDING,
+                    'is_official' => false,
+                    'path' => $storedPath,
+                    'original_name' => $attributes['original_name'] ?? null,
+                    'size' => filesize($path),
+                    'md5' => md5_file($path),
+                    'sha256' => $sha256,
+                    'notes' => $attributes['notes'] ?? null,
+                    'depot_commit' => $attributes['depot_commit'] ?? null,
+                ]);
+
+                if ($createdAt = $attributes['created_at'] ?? null) {
+                    $file->forceFill(['created_at' => $createdAt])->save();
+                }
+
+                if ($attributes['official'] ?? false) {
+                    $this->makeSiteFile($file);
+                }
+
+                return $file;
+            });
+
+            if ($file->status === FileVersion::STATUS_PENDING) {
+                $this->notifyModerators($file);
             }
 
+            Log::info("Successfully stored $type file for zone {$zone->short_name} (version {$file->version})");
             return $file;
-        });
 
-        if ($file->status === FileVersion::STATUS_PENDING) {
-            $this->notifyModerators($file);
+        } catch (\Exception $e) {
+            Log::error("Failed to store $type file for zone {$zone->short_name}: " . $e->getMessage(), [
+                'exception' => $e,
+                'zone' => $zone->id,
+                'path' => $path
+            ]);
+            throw $e;
         }
-
-        return $file;
     }
 
     /**

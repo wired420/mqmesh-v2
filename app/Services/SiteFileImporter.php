@@ -6,6 +6,7 @@ use App\Models\Expansion;
 use App\Models\FileVersion;
 use App\Models\Zone;
 use Closure;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Imports a folder of mesh or doors files as each zone's Site file.
@@ -40,7 +41,6 @@ class SiteFileImporter
 
             if ($current && $current->sha256 === hash_file('sha256', $path)) {
                 $counts['unchanged']++;
-
                 continue;
             }
 
@@ -53,10 +53,10 @@ class SiteFileImporter
                     'official' => true,
                     'created_at' => $dateOf ? $dateOf($path) : null,
                 ]);
-            } catch (\InvalidArgumentException $e) {
+            } catch (\Exception $e) {
                 $counts['failed']++;
-                $report && $report($shortName, 'skipped: '.$e->getMessage());
-
+                Log::error("Failed to import $type for zone $shortName: " . $e->getMessage());
+                $report && $report($shortName, 'failed: ' . $e->getMessage());
                 continue;
             }
 
