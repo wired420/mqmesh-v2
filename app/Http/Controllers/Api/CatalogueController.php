@@ -38,8 +38,15 @@ class CatalogueController extends Controller
 
         $etag = '"'.md5($tag).'"';
 
-        if (trim((string) $request->header('If-None-Match')) === $etag) {
-            return response()->json(null, 304)->setEtag(trim($etag, '"'));
+        // Safely handle ETag comparison to prevent issues with malformed headers
+        $ifNoneMatch = $request->header('If-None-Match');
+        if ($ifNoneMatch !== null) {
+            $ifNoneMatch = trim((string) $ifNoneMatch);
+            // Remove surrounding quotes if present for comparison
+            $cleanIfNoneMatch = trim($ifNoneMatch, '"');
+            if ($cleanIfNoneMatch === trim($etag, '"')) {
+                return response()->json(null, 304)->setEtag(trim($etag, '"'));
+            }
         }
 
         $zones = Zone::query()
